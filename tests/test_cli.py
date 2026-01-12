@@ -64,13 +64,201 @@ class TestInitCommand:
             assert result.exit_code != 0
             assert "already exists" in result.output.lower()
 
-    def test_init_with_force_overwrites(self):
+    def test_init_with_force_overwrites(self, tmp_path, monkeypatch):
         """Test that init --force overwrites existing file."""
         # Given: existing skillset.yaml
         runner = CliRunner()
 
+        # Mock home directory to empty location to avoid detecting real skills
+        monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+
         with runner.isolated_filesystem():
-            Path("skillset.yaml").write_text("old content")
+            # Create existing skillset.yaml with old skill entry
+            Path("skillset.yaml").write_text("""
+global:
+  old-skill:
+    source: github:old/repo
+project: {}
+""")
+
+            # When: we run 'asma init --force'
+            result = runner.invoke(cli, ['init', '--force'])
+
+            # Then: should succeed
+            assert result.exit_code == 0
+            assert "Updated skillset.yaml" in result.output
+
+            # And: file should preserve existing entries
+            content = Path("skillset.yaml").read_text()
+            assert "global:" in content
+            assert "old-skill" in content
+
+
+class TestInitWithDiscovery:
+    """Test 'asma init' command with skill discovery."""
+
+    def test_init_discovers_project_skills(self):
+        """Test that init discovers existing project skills."""
+        runner = CliRunner()
+
+        with runner.isolated_filesystem():
+            # Create existing project skill
+            skill_dir = Path(".claude/skills/test-skill")
+            skill_dir.mkdir(parents=True)
+            (skill_dir / "SKILL.md").write_text("""---
+name: test-skill
+description: A test skill for discovery
+---
+
+# Test Skill
+""")
+
+            # When: we run 'asma init'
+            result = runner.invoke(cli, ['init'])
+
+            # Then: should succeed
+            assert result.exit_code == 0
+            assert "Scanning for existing skills..." in result.output
+            assert "project skill(s)" in result.output
+            assert "Created skillset.yaml" in result.output
+            assert "test-skill (project)" in result.output
+
+            # And: skillset.yaml should contain the discovered skill
+            content = Path("skillset.yaml").read_text()
+            assert "test-skill" in content
+            assert "local:.claude/skills/test-skill" in content
+
+    def test_init_discovers_global_skills(self, tmp_path, monkeypatch):
+        """Test that init discovers existing global skills."""
+        runner = CliRunner()
+
+        # Mock home directory
+        monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+
+        # Create existing global skill
+        global_skill_dir = tmp_path / ".claude/skills/global-test-skill"
+        global_skill_dir.mkdir(parents=True)
+        (global_skill_dir / "SKILL.md").write_text("""---
+name: global-test-skill
+description: A global test skill
+---
+
+# Global Test Skill
+""")
+
+        with runner.isolated_filesystem():
+            # When: we run 'asma init'
+            result = runner.invoke(cli, ['init'])
+
+            # Then: should succeed
+            assert result.exit_code == 0
+            assert "global skill(s)" in result.output
+            assert "global-test-skill (global)" in result.output
+
+            # And: skillset.yaml should contain the discovered skill
+            content = Path("skillset.yaml").read_text()
+            assert "global-test-skill" in content
+            assert "local:~/.claude/skills/global-test-skill" in content
+
+    def test_init_skips_invalid_skills_with_warning(self):
+        """Test that init skips invalid skills and shows warning."""
+        runner = CliRunner()
+
+        with runner.isolated_filesystem():
+            # Create valid skill
+            valid_dir = Path(".claude/skills/valid-skill")
+            valid_dir.mkdir(parents=True)
+            (valid_dir / "SKILL.md").write_text("""---
+name: valid-skill
+description: A valid skill
+---
+
+# Valid Skill
+""")
+
+            # Create invalid skill (missing description)
+            invalid_dir = Path(".claude/skills/invalid-skill")
+            invalid_dir.mkdir(parents=True)
+            (invalid_dir / "SKILL.md").write_text("""---
+name: invalid-skill
+---
+
+# Invalid Skill
+""")
+
+            # When: we run 'asma init'
+            result = runner.invoke(cli, ['init'])
+
+            # Then: should succeed
+            assert result.exit_code == 0
+            assert "Skipped" in result.output
+            assert "valid-skill (project)" in result.output
+
+            # And: only valid skill should be in skillset.yaml
+            content = Path("skillset.yaml").read_text()
+            assert "valid-skill" in content
+            assert "invalid-skill" not in content
+
+    def test_init_merges_with_existing_yaml(self):
+        """Test that init --force merges discovered skills with existing entries."""
+        runner = CliRunner()
+
+        with runner.isolated_filesystem():
+            # Create existing skillset.yaml with a skill
+            Path("skillset.yaml").write_text("""
+global:
+  existing-skill:
+    source: github:owner/repo
+project: {}
+""")
+
+            # Create new project skill
+            skill_dir = Path(".claude/skills/new-skill")
+            skill_dir.mkdir(parents=True)
+            (skill_dir / "SKILL.md").write_text("""---
+name: new-skill
+description: A new skill
+---
+
+# New Skill
+""")
+
+            # When: we run 'asma init --force'
+            result = runner.invoke(cli, ['init', '--force'])
+
+            # Then: should succeed
+            assert result.exit_code == 0
+            assert "Updated skillset.yaml" in result.output
+
+            # And: both skills should be in skillset.yaml
+            content = Path("skillset.yaml").read_text()
+            assert "existing-skill" in content
+            assert "new-skill" in content
+
+    def test_init_respects_existing_entries(self):
+        """Test that init does not overwrite existing skill entries."""
+        runner = CliRunner()
+
+        with runner.isolated_filesystem():
+            # Create existing skillset.yaml with custom config
+            Path("skillset.yaml").write_text("""
+global: {}
+project:
+  test-skill:
+    source: github:custom/repo
+    version: v1.0.0
+""")
+
+            # Create local project skill with same name
+            skill_dir = Path(".claude/skills/test-skill")
+            skill_dir.mkdir(parents=True)
+            (skill_dir / "SKILL.md").write_text("""---
+name: test-skill
+description: Local version
+---
+
+# Local Skill
+""")
 
             # When: we run 'asma init --force'
             result = runner.invoke(cli, ['init', '--force'])
@@ -78,10 +266,198 @@ class TestInitCommand:
             # Then: should succeed
             assert result.exit_code == 0
 
-            # And: file should be overwritten with template
+            # And: existing entry should be preserved (not replaced)
             content = Path("skillset.yaml").read_text()
-            assert "old content" not in content
+            assert "github:custom/repo" in content
+            # The local source should NOT appear since the skill already exists
+            assert content.count("test-skill") == 1 or "local:.claude/skills/test-skill" not in content
+
+    def test_init_no_skills_found(self, tmp_path, monkeypatch):
+        """Test init when no existing skills are found."""
+        runner = CliRunner()
+
+        # Mock home directory to empty location to avoid detecting real skills
+        monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+
+        with runner.isolated_filesystem():
+            # When: we run 'asma init' with no existing skills
+            result = runner.invoke(cli, ['init'])
+
+            # Then: should succeed
+            assert result.exit_code == 0
+            assert "Found 0 global skill(s), 0 project skill(s)" in result.output
+            assert "Created skillset.yaml" in result.output
+
+            # And: skillset.yaml should have template content
+            content = Path("skillset.yaml").read_text()
             assert "global:" in content
+            assert "project:" in content
+
+    def test_init_duplicate_skill_names_different_scopes(self, tmp_path, monkeypatch):
+        """Test init when same skill name exists in both scopes."""
+        runner = CliRunner()
+
+        # Create temporary home directory
+        home_dir = tmp_path / "home"
+        home_dir.mkdir()
+        monkeypatch.setattr(Path, 'home', lambda: home_dir)
+
+        # Create global skill
+        global_skills = home_dir / '.claude' / 'skills'
+        global_skills.mkdir(parents=True)
+        global_skill = global_skills / 'same-skill'
+        global_skill.mkdir()
+        (global_skill / 'SKILL.md').write_text("""---
+name: same-skill
+description: Global version
+---
+
+# Global Skill
+""")
+
+        with runner.isolated_filesystem():
+            # Create project skill with same name
+            project_skill = Path('.claude/skills/same-skill')
+            project_skill.mkdir(parents=True)
+            (project_skill / 'SKILL.md').write_text("""---
+name: same-skill
+description: Project version
+---
+
+# Project Skill
+""")
+
+            # When: we run 'asma init'
+            result = runner.invoke(cli, ['init'])
+
+            # Then: should succeed
+            assert result.exit_code == 0
+            assert "Added 2 skill(s)" in result.output
+
+            # And: both skills should be in skillset.yaml with their respective sources
+            content = Path("skillset.yaml").read_text()
+            # Verify both global and project sections have the skill
+            assert "global:" in content
+            assert "project:" in content
+            assert "local:~/.claude/skills/same-skill" in content
+            assert "local:.claude/skills/same-skill" in content
+
+    def test_init_global_skills_only(self, tmp_path, monkeypatch):
+        """Test init when only global skills exist."""
+        runner = CliRunner()
+
+        # Create temporary home directory
+        home_dir = tmp_path / "home"
+        home_dir.mkdir()
+        monkeypatch.setattr(Path, 'home', lambda: home_dir)
+
+        # Create global skills
+        global_skills = home_dir / '.claude' / 'skills'
+        global_skills.mkdir(parents=True)
+        for i in range(2):
+            skill = global_skills / f'global-skill-{i}'
+            skill.mkdir()
+            (skill / 'SKILL.md').write_text(f"""---
+name: global-skill-{i}
+description: Global skill {i}
+---
+
+# Global Skill {i}
+""")
+
+        with runner.isolated_filesystem():
+            # When: we run 'asma init' without project skills
+            result = runner.invoke(cli, ['init'])
+
+            # Then: should succeed
+            assert result.exit_code == 0
+            assert "Found 2 global skill(s), 0 project skill(s)" in result.output
+            assert "Added 2 skill(s)" in result.output
+            assert "global-skill-0 (global)" in result.output
+            assert "global-skill-1 (global)" in result.output
+
+    def test_init_all_existing_skills_already_in_skillset(self, tmp_path, monkeypatch):
+        """Test init when all discovered skills are already in skillset.yaml."""
+        runner = CliRunner()
+
+        # Create temporary home directory
+        home_dir = tmp_path / "home"
+        home_dir.mkdir()
+        monkeypatch.setattr(Path, 'home', lambda: home_dir)
+
+        with runner.isolated_filesystem():
+            # Create existing skillset with skills
+            Path("skillset.yaml").write_text("""
+global:
+  existing-skill:
+    source: github:owner/repo
+project:
+  project-skill:
+    source: github:owner/repo2
+""")
+
+            # Create local skills that match existing entries
+            project_skill = Path('.claude/skills/project-skill')
+            project_skill.mkdir(parents=True)
+            (project_skill / 'SKILL.md').write_text("""---
+name: project-skill
+description: Project skill
+---
+
+# Project Skill
+""")
+
+            # When: we run 'asma init --force'
+            result = runner.invoke(cli, ['init', '--force'])
+
+            # Then: should succeed
+            assert result.exit_code == 0
+            assert "Updated skillset.yaml" in result.output
+            # Existing entries are preserved
+            content = Path("skillset.yaml").read_text()
+            assert "existing-skill" in content
+            assert "project-skill" in content
+
+    def test_init_prints_correct_scope_labels(self, tmp_path, monkeypatch):
+        """Test that init shows correct scope labels (global/project) for skills."""
+        runner = CliRunner()
+
+        # Create temporary home directory
+        home_dir = tmp_path / "home"
+        home_dir.mkdir()
+        monkeypatch.setattr(Path, 'home', lambda: home_dir)
+
+        # Create global skill
+        global_skills = home_dir / '.claude' / 'skills'
+        global_skills.mkdir(parents=True)
+        global_skill = global_skills / 'test-global'
+        global_skill.mkdir()
+        (global_skill / 'SKILL.md').write_text("""---
+name: test-global
+description: Global test
+---
+
+# Global
+""")
+
+        with runner.isolated_filesystem():
+            # Create project skill
+            project_skill = Path('.claude/skills/test-project')
+            project_skill.mkdir(parents=True)
+            (project_skill / 'SKILL.md').write_text("""---
+name: test-project
+description: Project test
+---
+
+# Project
+""")
+
+            # When: we run 'asma init'
+            result = runner.invoke(cli, ['init'])
+
+            # Then: correct scope labels should be displayed
+            assert "test-global (global)" in result.output
+            assert "test-project (project)" in result.output
 
 
 class TestMainCLI:

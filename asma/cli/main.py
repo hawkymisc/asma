@@ -1,7 +1,11 @@
 """Main CLI entry point for asma."""
 import click
 from pathlib import Path
+from typing import List
 from asma import __version__
+from asma.core.skill_discovery import SkillDiscovery, DiscoveredSkill, DiscoveryResult
+from asma.core.skillset_writer import SkillsetWriter, SkillEntry
+from asma.models.skill import SkillScope
 
 
 SKILLSET_TEMPLATE = """# Agent Skills Manager Configuration
@@ -39,6 +43,45 @@ def cli() -> None:
     pass
 
 
+def _display_init_results(
+    result: DiscoveryResult,
+    added_skills: List[DiscoveredSkill],
+    was_created: bool
+) -> None:
+    """Display init command results.
+
+    Args:
+        result: Discovery result containing skipped directories
+        added_skills: List of skills that were added to skillset.yaml
+        was_created: Whether skillset.yaml was newly created
+    """
+    # Display warnings for skipped directories
+    if result.skipped_dirs:
+        click.echo()
+        click.echo(
+            click.style("⚠ ", fg="yellow") +
+            f"Skipped {len(result.skipped_dirs)} directory(s):"
+        )
+        for path, reason in result.skipped_dirs:
+            click.echo(f"  • {path}: {reason}")
+
+    # Success message
+    click.echo()
+    action = "Created" if was_created else "Updated"
+    click.echo(
+        click.style("✓ ", fg="green") +
+        f"{action} skillset.yaml"
+    )
+
+    if added_skills:
+        click.echo(f"  Added {len(added_skills)} skill(s) from existing installations:")
+        for skill in added_skills:
+            scope_label = "global" if skill.scope == SkillScope.GLOBAL else "project"
+            click.echo(f"    • {skill.name} ({scope_label})")
+
+    click.echo("  Edit this file to add more skills, then run: asma install")
+
+
 @cli.command()
 @click.option('--force', is_flag=True, help='Overwrite existing skillset.yaml')
 def init(force: bool) -> None:
@@ -46,6 +89,7 @@ def init(force: bool) -> None:
     skillset_path = Path("skillset.yaml")
 
     # Check if file already exists
+    was_created = not skillset_path.exists()
     if skillset_path.exists() and not force:
         click.echo(
             click.style("Error: ", fg="red", bold=True) +
@@ -53,14 +97,35 @@ def init(force: bool) -> None:
         )
         raise click.Abort()
 
-    # Write template
-    skillset_path.write_text(SKILLSET_TEMPLATE)
+    # Discover existing skills
+    click.echo("Scanning for existing skills...")
+    discovery = SkillDiscovery()
+    result = discovery.discover_all()
 
-    click.echo(
-        click.style("✓ ", fg="green") +
-        "Created skillset.yaml"
-    )
-    click.echo("  Edit this file to add your skills, then run: asma install")
+    # Display discovery summary
+    global_count = sum(1 for s in result.discovered_skills if s.scope == SkillScope.GLOBAL)
+    project_count = sum(1 for s in result.discovered_skills if s.scope == SkillScope.PROJECT)
+    click.echo(f"Found {global_count} global skill(s), {project_count} project skill(s)")
+
+    # Create template if file doesn't exist
+    if was_created:
+        skillset_path.write_text(SKILLSET_TEMPLATE)
+
+    # Add discovered skills to skillset.yaml
+    writer = SkillsetWriter(skillset_path)
+    added_skills: List[DiscoveredSkill] = []
+
+    for skill in result.discovered_skills:
+        if not writer.skill_exists(skill.name, skill.scope):
+            entry = SkillEntry(
+                name=skill.name,
+                source=skill.source
+            )
+            writer.add_skill(entry, skill.scope, force=False)
+            added_skills.append(skill)
+
+    # Display results
+    _display_init_results(result, added_skills, was_created)
 
 
 @cli.command()

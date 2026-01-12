@@ -37,6 +37,8 @@ htmlcov/
 # asma specific
 .asma/
 skillset.lock
+skillset.yaml
+.claude/
 PLAN.md
 
 # OS
