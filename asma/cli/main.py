@@ -4,7 +4,7 @@ from pathlib import Path
 from asma import __version__
 
 
-SKILLSET_TEMPLATE = """# Agent Skills Manager Configuration
+SKILLSET_TEMPLATE_CLAUDE = """# Agent Skills Manager Configuration
 # See: https://github.com/hawkymisc/asma
 
 # Global configuration
@@ -28,20 +28,54 @@ project:
   #   version: v2.1.0
 """
 
+SKILLSET_TEMPLATE_CODEX = """# Agent Skills Manager Configuration
+# See: https://github.com/hawkymisc/asma
+
+# Global configuration
+config:
+  auto_update: false
+  parallel_downloads: 4
+  github_token_env: GITHUB_TOKEN
+  agent: codex
+
+# Global skills (installed to ~/.codex/skills/)
+global:
+  # Example:
+  # - name: document-analyzer
+  #   source: github:anthropics/skills/document-analyzer
+  #   version: v1.0.0
+
+# Project skills (installed to .codex/skills/)
+project:
+  # Example:
+  # - name: test-runner
+  #   source: github:anthropics/skills/test-runner
+  #   version: v2.1.0
+"""
+
 
 @click.group()
 @click.version_option(version=__version__)
-def cli() -> None:
+@click.option(
+    '--agent',
+    type=click.Choice(['claude', 'codex']),
+    default='claude',
+    help='Target agent (claude or codex). Default: claude'
+)
+@click.pass_context
+def cli(ctx: click.Context, agent: str) -> None:
     """asma - Agent Skills Manager
 
     A declarative package manager for Claude Agent Skills.
     """
-    pass
+    ctx.ensure_object(dict)
+    ctx.obj['agent'] = agent
 
 
 @cli.command()
 @click.option('--force', is_flag=True, help='Overwrite existing skillset.yaml')
-def init(force: bool) -> None:
+@click.pass_context
+def init(ctx: click.Context, force: bool) -> None:
     """Initialize a new skillset.yaml file."""
     skillset_path = Path("skillset.yaml")
 
@@ -53,12 +87,14 @@ def init(force: bool) -> None:
         )
         raise click.Abort()
 
-    # Write template
-    skillset_path.write_text(SKILLSET_TEMPLATE)
+    # Write template based on agent
+    agent = ctx.obj.get('agent', 'claude')
+    template = SKILLSET_TEMPLATE_CODEX if agent == 'codex' else SKILLSET_TEMPLATE_CLAUDE
+    skillset_path.write_text(template)
 
     click.echo(
         click.style("✓ ", fg="green") +
-        "Created skillset.yaml"
+        f"Created skillset.yaml (agent: {agent})"
     )
     click.echo("  Edit this file to add your skills, then run: asma install")
 
@@ -339,7 +375,8 @@ def context(
 @click.option('--scope', type=click.Choice(['global', 'project']), help='Install only specified scope')
 @click.option('--force', is_flag=True, help='Reinstall even if already installed')
 @click.option('--strict', is_flag=True, help='Fail if version/ref not specified for any skill')
-def install(skillset_file: str, scope: str, force: bool, strict: bool) -> None:
+@click.pass_context
+def install(ctx: click.Context, skillset_file: str, scope: str, force: bool, strict: bool) -> None:
     """Install skills from skillset.yaml."""
     import os
     from datetime import datetime
@@ -383,6 +420,9 @@ def install(skillset_file: str, scope: str, force: bool, strict: bool) -> None:
         click.echo("No skills to install.")
         return
 
+    # Get CLI agent option (overrides YAML config)
+    cli_agent = ctx.obj.get('agent', 'claude')
+
     # Load existing lock file
     lock_path = skillset_path.parent / "skillset.lock"
     lockfile = Lockfile.load(lock_path)
@@ -395,11 +435,12 @@ def install(skillset_file: str, scope: str, force: bool, strict: bool) -> None:
     click.echo(f"Installing {len(skills_to_install)} skill(s)...")
 
     for skill in skills_to_install:
-        # Determine install base
+        # Determine install base using CLI agent option (overrides skill agent)
+        effective_agent = cli_agent
         if skill.scope == SkillScope.GLOBAL:
-            install_base = Path.home() / ".claude/skills"
+            install_base = Path.home() / f".{effective_agent}/skills"
         else:
-            install_base = Path.cwd() / ".claude/skills"
+            install_base = Path.cwd() / f".{effective_agent}/skills"
 
         # Get source handler
         # strict mode: CLI --strict flag OR skillset.yaml config.strict

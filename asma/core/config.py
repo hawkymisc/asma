@@ -16,6 +16,7 @@ class SkillsetConfig:
     github_token_env: str = "GITHUB_TOKEN"
     cache_dir: Optional[Path] = None
     strict: bool = False
+    agent: str = "claude"
 
     def __post_init__(self) -> None:
         """Validate configuration after initialization."""
@@ -70,7 +71,12 @@ class Skillset:
         return self.global_skills + self.project_skills
 
 
-def _parse_skills_section(data: Any, section_name: str, scope: SkillScope) -> List[Skill]:
+def _parse_skills_section(
+    data: Any,
+    section_name: str,
+    scope: SkillScope,
+    default_agent: str = "claude"
+) -> List[Skill]:
     """
     Parse a skills section (global or project) from skillset.yaml.
 
@@ -96,6 +102,7 @@ def _parse_skills_section(data: Any, section_name: str, scope: SkillScope) -> Li
         data: The section data from YAML
         section_name: Name of the section (for error messages)
         scope: Skill scope (GLOBAL or PROJECT)
+        default_agent: Default agent to use if not specified in skill
 
     Returns:
         List of parsed Skill objects
@@ -111,6 +118,9 @@ def _parse_skills_section(data: Any, section_name: str, scope: SkillScope) -> Li
     # Format 1, 2: List of skill dicts
     if isinstance(data, list):
         for skill_data in data:
+            # Apply default agent if not specified
+            if "agent" not in skill_data:
+                skill_data = {**skill_data, "agent": default_agent}
             skill = Skill(**skill_data, scope=scope)
             skills.append(skill)
 
@@ -139,6 +149,9 @@ def _parse_skills_section(data: Any, section_name: str, scope: SkillScope) -> Li
                     f"Invalid skill definition for '{skill_name}' in '{section_name}': "
                     f"expected a dict, got {type(skill_data).__name__}"
                 )
+            # Apply default agent if not specified
+            if "agent" not in skill_data:
+                skill_data = {**skill_data, "agent": default_agent}
             skill = Skill(name=skill_name, **skill_data, scope=scope)
             skills.append(skill)
 
@@ -178,12 +191,12 @@ def load_skillset(path: Path) -> Skillset:
 
     # Parse global skills
     global_skills = _parse_skills_section(
-        data.get("global"), "global", SkillScope.GLOBAL
+        data.get("global"), "global", SkillScope.GLOBAL, config.agent
     )
 
     # Parse project skills
     project_skills = _parse_skills_section(
-        data.get("project"), "project", SkillScope.PROJECT
+        data.get("project"), "project", SkillScope.PROJECT, config.agent
     )
 
     return Skillset(
