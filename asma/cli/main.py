@@ -73,64 +73,61 @@ def version() -> None:
 @click.option('--scope', type=click.Choice(['global', 'project']), help='Filter by scope')
 def list(scope: str) -> None:
     """List installed skills."""
-    from asma.models.lock import Lockfile
-    from asma.models.skill import SkillScope
+    from asma.core.installed_skills import InstalledSkillScanner
 
-    # Load lock file
-    lock_path = Path("skillset.lock")
-
-    if not lock_path.exists():
-        click.echo("No skills installed (skillset.lock not found)")
-        return
-
-    try:
-        lockfile = Lockfile.load(lock_path)
-    except Exception as e:
-        click.echo(
-            click.style("Error: ", fg="red", bold=True) +
-            f"Failed to load skillset.lock: {e}"
-        )
-        raise click.Abort()
-
-    # Filter skills by scope if specified
-    skills = lockfile.skills
-    if scope:
-        target_scope = SkillScope.GLOBAL if scope == 'global' else SkillScope.PROJECT
-        skills = {
-            key: entry for key, entry in skills.items()
-            if entry.scope == target_scope
-        }
+    scanner = InstalledSkillScanner()
+    if scope == "global":
+        skills = scanner.scan_global_skills()
+    elif scope == "project":
+        skills = scanner.scan_project_skills()
+    else:
+        skills = scanner.scan_global_skills() + scanner.scan_project_skills()
 
     if not skills:
         click.echo("No skills installed")
         return
 
-    # Group skills by scope
-    global_skills = []
-    project_skills = []
+    claude_skills = [s for s in skills if s.agent == "claude"]
+    codex_skills = [s for s in skills if s.agent == "codex"]
 
-    for key, entry in skills.items():
-        if entry.scope == SkillScope.GLOBAL:
-            global_skills.append(entry)
-        else:
-            project_skills.append(entry)
-
-    # Display global skills
-    if global_skills:
-        click.echo(click.style("Global Skills:", fg="cyan", bold=True))
-        for entry in sorted(global_skills, key=lambda e: e.name):
-            click.echo(f"  • {entry.name}")
-            click.echo(f"    Source: {entry.source}")
-            click.echo(f"    Version: {entry.resolved_version}")
+    if claude_skills:
+        click.echo(click.style("Claude Skills:", fg="cyan", bold=True))
+        global_claude_skills = [s for s in claude_skills if s.scope.value == "global"]
+        project_claude_skills = [s for s in claude_skills if s.scope.value == "project"]
+        if global_claude_skills:
+            click.echo("  Global (~/.claude/skills):")
+            for skill in global_claude_skills:
+                line = f"    • {skill.name}"
+                if not skill.has_skill_md:
+                    line += "  ! SKILL.md missing"
+                click.echo(line)
+        if project_claude_skills:
+            click.echo("  Project (.claude/skills):")
+            for skill in project_claude_skills:
+                line = f"    • {skill.name}"
+                if not skill.has_skill_md:
+                    line += "  ! SKILL.md missing"
+                click.echo(line)
         click.echo()
 
-    # Display project skills
-    if project_skills:
-        click.echo(click.style("Project Skills:", fg="cyan", bold=True))
-        for entry in sorted(project_skills, key=lambda e: e.name):
-            click.echo(f"  • {entry.name}")
-            click.echo(f"    Source: {entry.source}")
-            click.echo(f"    Version: {entry.resolved_version}")
+    if codex_skills:
+        click.echo(click.style("Codex Skills:", fg="cyan", bold=True))
+        global_codex_skills = [s for s in codex_skills if s.scope.value == "global"]
+        project_codex_skills = [s for s in codex_skills if s.scope.value == "project"]
+        if global_codex_skills:
+            click.echo("  Global (~/.codex/skills):")
+            for skill in global_codex_skills:
+                line = f"    • {skill.name}"
+                if not skill.has_skill_md:
+                    line += "  ! SKILL.md missing"
+                click.echo(line)
+        if project_codex_skills:
+            click.echo("  Project (.codex/skills):")
+            for skill in project_codex_skills:
+                line = f"    • {skill.name}"
+                if not skill.has_skill_md:
+                    line += "  ! SKILL.md missing"
+                click.echo(line)
         click.echo()
 
 

@@ -125,8 +125,9 @@ asma install --file custom.yaml   # Use alternative config file
 #### asma list
 
 ```bash
-asma list                    # List all installed skills
-asma list --scope project    # Filter by scope
+asma list                    # List project-local skills in .claude/skills and .codex/skills
+asma list --scope project    # Show project scope only (phase 1 default behavior)
+asma list --scope global     # Kept for compatibility (currently no global scan)
 ```
 
 #### asma check
