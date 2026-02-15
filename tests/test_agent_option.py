@@ -331,3 +331,381 @@ global:
             assert len(loaded.global_skills) == 1
             skill = loaded.global_skills[0]
             assert skill.agent == "claude"
+
+
+class TestAgentOptionEdgeCases:
+    """Test edge cases for agent option."""
+
+    def test_skill_agent_empty_string_raises_error(self):
+        """Test that empty agent string raises ValueError."""
+        with pytest.raises(ValueError, match="Invalid agent"):
+            Skill(
+                name="test-skill",
+                source="github:test/repo",
+                scope=SkillScope.GLOBAL,
+                agent=""
+            )
+
+    def test_skill_agent_case_sensitive(self):
+        """Test that agent validation is case-sensitive."""
+        # Uppercase should fail
+        with pytest.raises(ValueError, match="Invalid agent"):
+            Skill(
+                name="test-skill",
+                source="github:test/repo",
+                scope=SkillScope.GLOBAL,
+                agent="CLAUDE"
+            )
+
+        with pytest.raises(ValueError, match="Invalid agent"):
+            Skill(
+                name="test-skill",
+                source="github:test/repo",
+                scope=SkillScope.GLOBAL,
+                agent="CODEX"
+            )
+
+    def test_skill_agent_with_whitespace_raises_error(self):
+        """Test that agent with whitespace raises ValueError."""
+        with pytest.raises(ValueError, match="Invalid agent"):
+            Skill(
+                name="test-skill",
+                source="github:test/repo",
+                scope=SkillScope.GLOBAL,
+                agent=" claude"
+            )
+
+        with pytest.raises(ValueError, match="Invalid agent"):
+            Skill(
+                name="test-skill",
+                source="github:test/repo",
+                scope=SkillScope.GLOBAL,
+                agent="claude "
+            )
+
+    def test_install_path_with_alias_and_codex_agent(self):
+        """Test that install_path uses alias with codex agent."""
+        skill = Skill(
+            name="test-skill",
+            source="github:test/repo",
+            scope=SkillScope.GLOBAL,
+            agent="codex",
+            alias="my-alias"
+        )
+
+        expected = Path.home() / ".codex/skills/my-alias"
+        assert skill.install_path == expected
+
+
+class TestAgentOptionInitCommand:
+    """Test init command with agent option."""
+
+    def test_init_claude_template_content(self):
+        """Test that init creates correct claude template."""
+        runner = CliRunner()
+
+        with runner.isolated_filesystem():
+            result = runner.invoke(cli, ['--agent', 'claude', 'init'])
+
+            assert result.exit_code == 0
+            content = Path("skillset.yaml").read_text()
+
+            # Should NOT have agent: codex
+            assert "agent: codex" not in content
+            # Should mention .claude/skills
+            assert ".claude/skills" in content
+
+    def test_init_codex_template_content(self):
+        """Test that init creates correct codex template."""
+        runner = CliRunner()
+
+        with runner.isolated_filesystem():
+            result = runner.invoke(cli, ['--agent', 'codex', 'init'])
+
+            assert result.exit_code == 0
+            content = Path("skillset.yaml").read_text()
+
+            # Should have agent: codex in config
+            assert "agent: codex" in content
+            # Should mention .codex/skills
+            assert ".codex/skills" in content
+
+    def test_init_force_with_agent_codex(self):
+        """Test that init --force works with --agent codex."""
+        runner = CliRunner()
+
+        with runner.isolated_filesystem():
+            # Create existing file
+            Path("skillset.yaml").write_text("old content")
+
+            result = runner.invoke(cli, ['--agent', 'codex', 'init', '--force'])
+
+            assert result.exit_code == 0
+            content = Path("skillset.yaml").read_text()
+            assert "agent: codex" in content
+            assert "old content" not in content
+
+    def test_init_shows_agent_in_output(self):
+        """Test that init shows the agent in output message."""
+        runner = CliRunner()
+
+        with runner.isolated_filesystem():
+            result = runner.invoke(cli, ['--agent', 'codex', 'init'])
+
+            assert result.exit_code == 0
+            assert "agent: codex" in result.output
+
+
+class TestAgentOptionYAMLAdvanced:
+    """Advanced YAML configuration tests."""
+
+    def test_project_skills_inherit_agent(self):
+        """Test that project skills also inherit agent from config."""
+        from asma.core.config import load_skillset
+
+        runner = CliRunner()
+
+        with runner.isolated_filesystem():
+            skillset = Path("skillset.yaml")
+            skillset.write_text("""
+config:
+  agent: codex
+
+project:
+  - name: test-skill
+    source: github:test/repo
+""")
+
+            loaded = load_skillset(skillset)
+
+            assert len(loaded.project_skills) == 1
+            skill = loaded.project_skills[0]
+            assert skill.agent == "codex"
+
+    def test_dict_of_dicts_format_with_agent(self):
+        """Test dict-of-dicts YAML format with agent inheritance."""
+        from asma.core.config import load_skillset
+
+        runner = CliRunner()
+
+        with runner.isolated_filesystem():
+            skillset = Path("skillset.yaml")
+            skillset.write_text("""
+config:
+  agent: codex
+
+global:
+  test-skill:
+    source: github:test/repo
+""")
+
+            loaded = load_skillset(skillset)
+
+            assert len(loaded.global_skills) == 1
+            skill = loaded.global_skills[0]
+            assert skill.agent == "codex"
+
+    def test_mixed_agents_in_skillset(self):
+        """Test skillset with mixed agents (some inherit, some override)."""
+        from asma.core.config import load_skillset
+
+        runner = CliRunner()
+
+        with runner.isolated_filesystem():
+            skillset = Path("skillset.yaml")
+            skillset.write_text("""
+config:
+  agent: codex
+
+global:
+  - name: codex-skill
+    source: github:test/repo
+  - name: claude-skill
+    source: github:test/repo
+    agent: claude
+""")
+
+            loaded = load_skillset(skillset)
+
+            assert len(loaded.global_skills) == 2
+            codex_skill = next(s for s in loaded.global_skills if s.name == "codex-skill")
+            claude_skill = next(s for s in loaded.global_skills if s.name == "claude-skill")
+
+            assert codex_skill.agent == "codex"
+            assert claude_skill.agent == "claude"
+
+    def test_global_and_project_different_agents(self):
+        """Test global and project skills can have different agents."""
+        from asma.core.config import load_skillset
+
+        runner = CliRunner()
+
+        with runner.isolated_filesystem():
+            skillset = Path("skillset.yaml")
+            skillset.write_text("""
+config:
+  agent: codex
+
+global:
+  - name: global-skill
+    source: github:test/repo
+
+project:
+  - name: project-skill
+    source: github:test/repo
+    agent: claude
+""")
+
+            loaded = load_skillset(skillset)
+
+            global_skill = loaded.global_skills[0]
+            project_skill = loaded.project_skills[0]
+
+            assert global_skill.agent == "codex"
+            assert project_skill.agent == "claude"
+
+    def test_install_path_reflects_individual_agent(self):
+        """Test that each skill's install_path reflects its own agent."""
+        from asma.core.config import load_skillset
+
+        runner = CliRunner()
+
+        with runner.isolated_filesystem():
+            skillset = Path("skillset.yaml")
+            skillset.write_text("""
+config:
+  agent: codex
+
+global:
+  - name: codex-skill
+    source: github:test/repo
+  - name: claude-skill
+    source: github:test/repo
+    agent: claude
+""")
+
+            loaded = load_skillset(skillset)
+
+            codex_skill = next(s for s in loaded.global_skills if s.name == "codex-skill")
+            claude_skill = next(s for s in loaded.global_skills if s.name == "claude-skill")
+
+            # Check install paths
+            assert ".codex/skills" in str(codex_skill.install_path)
+            assert ".claude/skills" in str(claude_skill.install_path)
+
+
+class TestAgentOptionCLIOverrides:
+    """Test that CLI --agent option overrides YAML config."""
+
+    def test_cli_agent_overrides_yaml_config(self):
+        """Test that CLI --agent overrides config.agent in YAML."""
+        runner = CliRunner()
+
+        with runner.isolated_filesystem() as fs:
+            fs_path = Path(fs)
+
+            # Create source skill
+            source_dir = fs_path / "my-skill"
+            source_dir.mkdir()
+            (source_dir / "SKILL.md").write_text("""---
+name: test-skill
+description: Test
+---
+# Test
+""")
+
+            # Create skillset.yaml with codex config
+            skillset = fs_path / "skillset.yaml"
+            skillset.write_text(f"""
+config:
+  agent: codex
+
+project:
+  - name: test-skill
+    source: local:{source_dir}
+""")
+
+            # Run with --agent claude (overrides YAML)
+            result = runner.invoke(cli, ['--agent', 'claude', 'install'])
+
+            assert result.exit_code == 0
+
+            # Should install to .claude/skills despite YAML config
+            claude_path = fs_path / ".claude/skills/test-skill"
+            codex_path = fs_path / ".codex/skills/test-skill"
+
+            assert claude_path.exists()
+            assert not codex_path.exists()
+
+    def test_cli_agent_codex_overrides_claude_config(self):
+        """Test that --agent codex overrides claude config."""
+        runner = CliRunner()
+
+        with runner.isolated_filesystem() as fs:
+            fs_path = Path(fs)
+
+            source_dir = fs_path / "my-skill"
+            source_dir.mkdir()
+            (source_dir / "SKILL.md").write_text("""---
+name: test-skill
+description: Test
+---
+# Test
+""")
+
+            # skillset.yaml with claude config (default)
+            skillset = fs_path / "skillset.yaml"
+            skillset.write_text(f"""
+project:
+  - name: test-skill
+    source: local:{source_dir}
+""")
+
+            # Run with --agent codex
+            result = runner.invoke(cli, ['--agent', 'codex', 'install'])
+
+            assert result.exit_code == 0
+
+            codex_path = fs_path / ".codex/skills/test-skill"
+            assert codex_path.exists()
+
+
+class TestAgentOptionInstallMultiple:
+    """Test installing multiple skills with agent option."""
+
+    def test_install_multiple_skills_to_codex(self):
+        """Test installing multiple skills to codex directory."""
+        runner = CliRunner()
+
+        with runner.isolated_filesystem() as fs:
+            fs_path = Path(fs)
+
+            # Create two source skills
+            for i in range(2):
+                source_dir = fs_path / f"skill-{i}"
+                source_dir.mkdir()
+                (source_dir / "SKILL.md").write_text(f"""---
+name: skill-{i}
+description: Test skill {i}
+---
+# Test
+""")
+
+            skillset = fs_path / "skillset.yaml"
+            skillset.write_text(f"""
+project:
+  - name: skill-0
+    source: local:{fs_path}/skill-0
+  - name: skill-1
+    source: local:{fs_path}/skill-1
+""")
+
+            result = runner.invoke(cli, ['--agent', 'codex', 'install'])
+
+            assert result.exit_code == 0
+            assert "skill-0" in result.output
+            assert "skill-1" in result.output
+
+            # Both should be in .codex/skills
+            assert (fs_path / ".codex/skills/skill-0").exists()
+            assert (fs_path / ".codex/skills/skill-1").exists()
