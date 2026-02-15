@@ -75,12 +75,13 @@ def list(scope: str) -> None:
     """List installed skills."""
     from asma.core.installed_skills import InstalledSkillScanner
 
-    if scope == "global":
-        click.echo("No skills installed")
-        return
-
     scanner = InstalledSkillScanner()
-    skills = scanner.scan_project_skills()
+    if scope == "global":
+        skills = scanner.scan_global_skills()
+    elif scope == "project":
+        skills = scanner.scan_project_skills()
+    else:
+        skills = scanner.scan_global_skills() + scanner.scan_project_skills()
 
     if not skills:
         click.echo("No skills installed")
@@ -91,22 +92,42 @@ def list(scope: str) -> None:
 
     if claude_skills:
         click.echo(click.style("Claude Skills:", fg="cyan", bold=True))
-        click.echo("  Project (.claude/skills):")
-        for skill in claude_skills:
-            line = f"    • {skill.name}"
-            if not skill.has_skill_md:
-                line += "  ! SKILL.md missing"
-            click.echo(line)
+        global_claude_skills = [s for s in claude_skills if s.scope.value == "global"]
+        project_claude_skills = [s for s in claude_skills if s.scope.value == "project"]
+        if global_claude_skills:
+            click.echo("  Global (~/.claude/skills):")
+            for skill in global_claude_skills:
+                line = f"    • {skill.name}"
+                if not skill.has_skill_md:
+                    line += "  ! SKILL.md missing"
+                click.echo(line)
+        if project_claude_skills:
+            click.echo("  Project (.claude/skills):")
+            for skill in project_claude_skills:
+                line = f"    • {skill.name}"
+                if not skill.has_skill_md:
+                    line += "  ! SKILL.md missing"
+                click.echo(line)
         click.echo()
 
     if codex_skills:
         click.echo(click.style("Codex Skills:", fg="cyan", bold=True))
-        click.echo("  Project (.codex/skills):")
-        for skill in codex_skills:
-            line = f"    • {skill.name}"
-            if not skill.has_skill_md:
-                line += "  ! SKILL.md missing"
-            click.echo(line)
+        global_codex_skills = [s for s in codex_skills if s.scope.value == "global"]
+        project_codex_skills = [s for s in codex_skills if s.scope.value == "project"]
+        if global_codex_skills:
+            click.echo("  Global (~/.codex/skills):")
+            for skill in global_codex_skills:
+                line = f"    • {skill.name}"
+                if not skill.has_skill_md:
+                    line += "  ! SKILL.md missing"
+                click.echo(line)
+        if project_codex_skills:
+            click.echo("  Project (.codex/skills):")
+            for skill in project_codex_skills:
+                line = f"    • {skill.name}"
+                if not skill.has_skill_md:
+                    line += "  ! SKILL.md missing"
+                click.echo(line)
         click.echo()
 
 

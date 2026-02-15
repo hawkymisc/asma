@@ -20,7 +20,7 @@ class InstalledSkill:
 
 
 class InstalledSkillScanner:
-    """Discover installed skills from project-local directories."""
+    """Discover installed skills from project and global directories."""
 
     def __init__(self, base_path: Path | None = None) -> None:
         self.base_path = base_path or Path.cwd()
@@ -32,6 +32,21 @@ class InstalledSkillScanner:
             ("claude", self.base_path / ".claude/skills"),
             ("codex", self.base_path / ".codex/skills"),
         ]
+        return self._scan_targets(scan_targets, SkillScope.PROJECT)
+
+    def scan_global_skills(self) -> List[InstalledSkill]:
+        """Scan `~/.claude/skills` and `~/.codex/skills`."""
+        home = Path.home()
+        scan_targets: list[tuple[AgentType, Path]] = [
+            ("claude", home / ".claude/skills"),
+            ("codex", home / ".codex/skills"),
+        ]
+        return self._scan_targets(scan_targets, SkillScope.GLOBAL)
+
+    def _scan_targets(
+        self, scan_targets: list[tuple[AgentType, Path]], scope: SkillScope
+    ) -> List[InstalledSkill]:
+        discovered: List[InstalledSkill] = []
 
         for agent, skills_dir in scan_targets:
             if not skills_dir.exists() or not skills_dir.is_dir():
@@ -44,7 +59,7 @@ class InstalledSkillScanner:
                     InstalledSkill(
                         name=child.name,
                         agent=agent,
-                        scope=SkillScope.PROJECT,
+                        scope=scope,
                         path=child,
                         has_skill_md=(child / "SKILL.md").exists(),
                     )
