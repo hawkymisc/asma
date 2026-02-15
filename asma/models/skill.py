@@ -13,6 +13,13 @@ class SkillScope(str, Enum):
     PROJECT = "project"
 
 
+class AgentType(str, Enum):
+    """Agent type for skill installation."""
+
+    CLAUDE = "claude"
+    CODEX = "codex"
+
+
 @dataclass
 class Skill:
     """Represents a skill definition from skillset.yaml."""
@@ -25,6 +32,7 @@ class Skill:
     ref: Optional[str] = None
     enabled: bool = True
     alias: Optional[str] = None
+    agent: str = "claude"
 
     def __post_init__(self) -> None:
         """Validate skill data after initialization."""
@@ -50,6 +58,14 @@ class Skill:
                 "Use either version (for tags) or ref (for branches/commits)."
             )
 
+        # Validate agent
+        valid_agents = ("claude", "codex")
+        if self.agent not in valid_agents:
+            raise ValueError(
+                f"Invalid agent: '{self.agent}'. "
+                f"Agent must be one of: {', '.join(valid_agents)}."
+            )
+
     @property
     def install_name(self) -> str:
         """Name to use for installation directory."""
@@ -59,7 +75,7 @@ class Skill:
     def install_path(self) -> Path:
         """Full path where skill will be installed."""
         if self.scope == SkillScope.GLOBAL:
-            base = Path.home() / ".claude/skills"
+            base = Path.home() / f".{self.agent}/skills"
         else:
-            base = Path.cwd() / ".claude/skills"
+            base = Path.cwd() / f".{self.agent}/skills"
         return base / self.install_name
