@@ -125,8 +125,9 @@ asma install --file custom.yaml   # 代替設定ファイルを使用
 #### asma list
 
 ```bash
-asma list                    # すべてのインストール済みスキルを表示
-asma list --scope project    # スコープでフィルタリング
+asma list                    # .claude/skills と .codex/skills のプロジェクトスキルを表示
+asma list --scope project    # project スコープのみ表示（フェーズ1の標準挙動）
+asma list --scope global     # 互換用オプション（現状は global 走査なし）
 ```
 
 #### asma check
